@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
+import { WakingUpBanner } from "@/components/WakingUpBanner";
 import appCss from "../styles.css?url";
 
 function NotFoundComponent() {
@@ -122,6 +123,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />
+      <WakingUpBanner />
       <Toaster position="top-right" richColors />
     </QueryClientProvider>
   );

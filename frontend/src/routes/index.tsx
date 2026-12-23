@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/BrandMark";
 import { SiteFeedbackButton } from "@/components/SiteFeedbackButton";
 import { ToolsDirectoryModal } from "@/components/ToolsDirectoryModal";
+import { warmUpBackend } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import { FEATURE_LIVE_RUN, FEATURE_META_SHOWCASE } from "@/lib/features";
 
@@ -446,6 +447,12 @@ function WorkflowPreview({ compact = false }: { compact?: boolean }) {
 }
 
 function Index() {
+  // Wake a sleeping backend early so it is usually up by the time the
+  // user acts (at most once per session; failures are ignored).
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
+
   return (
     <main className="min-h-screen overflow-hidden bg-background">
       <Header />

@@ -414,44 +414,204 @@ async function getAccessToken(): Promise<string | null> {
   }
 }
 
-async function apiFetch<T>(
-  endpoint: string,
-  options: RequestInit = {},
-): Promise<T> {
-  let path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-  if (path.startsWith("/api/v1/api/v1")) {
-    path = path.replace(/^\/api\/v1/, "");
-  }
-  const isRootRoute = path === "/health" || path.startsWith("/go");
-  const fullPath = isRootRoute
-    ? path
-    : path.startsWith("/api/v1")
-      ? path
-      : `/api/v1${path}`;
-  const baseUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
-  const url = `${baseUrl}${fullPath}`;
+/* ── Cold-start handling (K3): waking state, retries, timeouts ─────────────
+ * Render's free tier sleeps after ~15 idle minutes and takes up to a minute
+ * to wake. Requests therefore get a 90s timeout, GETs retry network errors
+ * and 502/503/504 within a ~90s budget, and a shared "waking" flag lets the
+ * UI show a friendly banner instead of an error. Mutations never auto-retry
+ * (duplicate risk); instead a failed mutation surfaces a Retry prompt. */
 
-  const headers = new Headers(options.headers || {});
+export const REQUEST_TIMEOUT_MS = 90_000;
+const WAKE_THRESHOLD_MS = 4_000;
+const GET_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
+const GET_RETRY_BUDGET_MS = 90_000;
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+export const NETWORK_ERROR_MESSAGE =
+  "We couldn't reach the server. Check your connection and try again.";
+
+export interface FailedRequestNotice {
+  id: number;
+  message: string;
+}
+
+export interface ServerStatusSnapshot {
+  waking: boolean;
+  failedRequest: FailedRequestNotice | null;
+}
+
+const IDLE_SERVER_SNAPSHOT: ServerStatusSnapshot = {
+  waking: false,
+  failedRequest: null,
+};
+let serverSnapshot: ServerStatusSnapshot = IDLE_SERVER_SNAPSHOT;
+const serverStatusListeners = new Set<() => void>();
+const pendingRequests = new Map<number, number>();
+let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+let nextTrackingId = 0;
+let nextFailedRequestId = 0;
+let failedRequestRetry: (() => Promise<unknown>) | null = null;
+
+function notifyServerStatus() {
+  for (const listener of serverStatusListeners) listener();
+}
+
+function setServerSnapshot(next: ServerStatusSnapshot) {
   if (
-    !headers.has("Content-Type") &&
-    options.body &&
-    typeof options.body === "string"
+    next.waking === serverSnapshot.waking &&
+    next.failedRequest === serverSnapshot.failedRequest
   ) {
-    headers.set("Content-Type", "application/json");
+    return;
   }
-  headers.set("Accept", "application/json");
+  serverSnapshot = next;
+  notifyServerStatus();
+}
 
-  // Inject JWT Bearer token if not explicitly provided
-  const token = await getAccessToken();
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
+function refreshWakingState() {
+  const now = Date.now();
+  let waking = false;
+  for (const startedAt of pendingRequests.values()) {
+    if (now - startedAt >= WAKE_THRESHOLD_MS) {
+      waking = true;
+      break;
+    }
   }
+  setServerSnapshot({ waking, failedRequest: serverSnapshot.failedRequest });
+}
 
-  const response = await fetch(url, {
-    ...options,
-    headers,
+function scheduleWakeCheck() {
+  if (wakeTimer) {
+    clearTimeout(wakeTimer);
+    wakeTimer = null;
+  }
+  if (pendingRequests.size === 0) return;
+  const oldest = Math.min(...pendingRequests.values());
+  const delay = Math.max(0, oldest + WAKE_THRESHOLD_MS - Date.now());
+  wakeTimer = setTimeout(() => {
+    wakeTimer = null;
+    refreshWakingState();
+    if (pendingRequests.size > 0 && !serverSnapshot.waking) {
+      scheduleWakeCheck();
+    }
+  }, delay);
+}
+
+function beginRequestTracking(id: number) {
+  pendingRequests.set(id, Date.now());
+  scheduleWakeCheck();
+}
+
+function endRequestTracking(id: number) {
+  pendingRequests.delete(id);
+  refreshWakingState();
+  scheduleWakeCheck();
+}
+
+function markFailedRequest(message: string, retry: () => Promise<unknown>) {
+  failedRequestRetry = retry;
+  setServerSnapshot({
+    waking: serverSnapshot.waking,
+    failedRequest: { id: ++nextFailedRequestId, message },
   });
+}
 
+export function clearFailedRequest(id: number) {
+  if (serverSnapshot.failedRequest?.id !== id) return;
+  failedRequestRetry = null;
+  setServerSnapshot({ waking: serverSnapshot.waking, failedRequest: null });
+}
+
+export async function retryFailedRequest(id: number) {
+  if (serverSnapshot.failedRequest?.id !== id || !failedRequestRetry) return;
+  const retry = failedRequestRetry;
+  try {
+    await retry();
+    clearFailedRequest(id);
+  } catch {
+    // The replay already marked a fresh failed-request notice.
+  }
+}
+
+export function subscribeServerStatus(listener: () => void): () => void {
+  serverStatusListeners.add(listener);
+  return () => {
+    serverStatusListeners.delete(listener);
+  };
+}
+
+export function getServerStatusSnapshot(): ServerStatusSnapshot {
+  return serverSnapshot;
+}
+
+export function getServerStatusServerSnapshot(): ServerStatusSnapshot {
+  return IDLE_SERVER_SNAPSHOT;
+}
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function combineSignals(
+  callerSignal: AbortSignal | null | undefined,
+  timeoutSignal: AbortSignal,
+): AbortSignal {
+  if (!callerSignal) return timeoutSignal;
+  const anyFn = (
+    AbortSignal as unknown as {
+      any?: (signals: AbortSignal[]) => AbortSignal;
+    }
+  ).any;
+  if (typeof anyFn === "function") {
+    return anyFn([callerSignal, timeoutSignal]);
+  }
+  const combined = new AbortController();
+  const forward = () => combined.abort();
+  if (callerSignal.aborted || timeoutSignal.aborted) {
+    combined.abort();
+  } else {
+    callerSignal.addEventListener("abort", forward, { once: true });
+    timeoutSignal.addEventListener("abort", forward, { once: true });
+  }
+  return combined.signal;
+}
+
+function isNetworkError(error: unknown, timedOut: boolean): boolean {
+  if (error instanceof TypeError) return true;
+  return timedOut && error instanceof DOMException && error.name === "AbortError";
+}
+
+let warmUpStarted = false;
+
+/** Fire-and-forget GET /health/keepalive, at most once per browser session. */
+export function warmUpBackend(): void {
+  if (typeof window === "undefined") return;
+  const storageKey = "pathwise:warmup:v1";
+  try {
+    if (window.sessionStorage.getItem(storageKey) === "1") return;
+  } catch {
+    // Storage unavailable: fall through to the in-memory guard.
+  }
+  if (warmUpStarted) return;
+  warmUpStarted = true;
+  try {
+    window.sessionStorage.setItem(storageKey, "1");
+  } catch {
+    // Ignore: the in-memory guard still prevents repeats this page load.
+  }
+  const baseUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(
+    () => timeoutController.abort(),
+    REQUEST_TIMEOUT_MS,
+  );
+  fetch(`${baseUrl}/health/keepalive`, {
+    headers: { Accept: "application/json" },
+    signal: timeoutController.signal,
+  })
+    .then((response) => response.text().catch(() => ""))
+    .catch(() => undefined)
+    .finally(() => clearTimeout(timeoutId));
+}
+
+async function parseApiResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let errorDetail = `Request failed with status ${response.status}`;
     try {
@@ -495,6 +655,116 @@ async function apiFetch<T>(
   return response.json() as Promise<T>;
 }
 
+async function executeApiRequest<T>(
+  endpoint: string,
+  options: RequestInit,
+): Promise<T> {
+  let path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  if (path.startsWith("/api/v1/api/v1")) {
+    path = path.replace(/^\/api\/v1/, "");
+  }
+  const isRootRoute =
+    path === "/health" ||
+    path.startsWith("/health/keepalive") ||
+    path.startsWith("/go");
+  const fullPath = isRootRoute
+    ? path
+    : path.startsWith("/api/v1")
+      ? path
+      : `/api/v1${path}`;
+  const baseUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  const url = `${baseUrl}${fullPath}`;
+
+  const method = (options.method ?? "GET").toUpperCase();
+  const isGet = method === "GET";
+  const trackingId = ++nextTrackingId;
+  const startedAt = Date.now();
+  beginRequestTracking(trackingId);
+  let retryIndex = 0;
+
+  const nextRetryDelay = (): number | null => {
+    if (!isGet || retryIndex >= GET_RETRY_DELAYS_MS.length) return null;
+    const delay = GET_RETRY_DELAYS_MS[retryIndex];
+    if (delay === undefined) return null;
+    if (Date.now() - startedAt + delay > GET_RETRY_BUDGET_MS) return null;
+    retryIndex += 1;
+    return delay;
+  };
+
+  try {
+    for (;;) {
+      const headers = new Headers(options.headers || {});
+      if (
+        !headers.has("Content-Type") &&
+        options.body &&
+        typeof options.body === "string"
+      ) {
+        headers.set("Content-Type", "application/json");
+      }
+      headers.set("Accept", "application/json");
+
+      // Inject JWT Bearer token if not explicitly provided
+      const token = await getAccessToken();
+      if (token && !headers.has("Authorization")) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+
+      const timeoutController = new AbortController();
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+      }, REQUEST_TIMEOUT_MS);
+
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          ...options,
+          headers,
+          signal: combineSignals(options.signal, timeoutController.signal),
+        });
+      } catch (e) {
+        clearTimeout(timeoutId);
+        if (options.signal?.aborted) throw e;
+        if (!isNetworkError(e, timedOut)) throw e;
+        const delay = nextRetryDelay();
+        if (delay !== null) {
+          await sleep(delay);
+          if (options.signal?.aborted) throw e;
+          continue;
+        }
+        if (!isGet) {
+          markFailedRequest(NETWORK_ERROR_MESSAGE, () =>
+            executeApiRequest(endpoint, options),
+          );
+        }
+        throw new Error(NETWORK_ERROR_MESSAGE, { cause: e });
+      }
+      clearTimeout(timeoutId);
+
+      if (!response.ok && RETRYABLE_STATUSES.has(response.status)) {
+        const delay = nextRetryDelay();
+        if (delay !== null) {
+          response.body?.cancel().catch(() => undefined);
+          await sleep(delay);
+          continue;
+        }
+      }
+
+      return await parseApiResponse<T>(response);
+    }
+  } finally {
+    endRequestTracking(trackingId);
+  }
+}
+
+async function apiFetch<T>(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<T> {
+  return executeApiRequest<T>(endpoint, options);
+}
+
 async function downloadCsv(
   path: string,
   fallbackFilename: string,
@@ -507,7 +777,28 @@ async function downloadCsv(
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const response = await fetch(url, { headers });
+  const trackingId = ++nextTrackingId;
+  beginRequestTracking(trackingId);
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(
+    () => timeoutController.abort(),
+    REQUEST_TIMEOUT_MS,
+  );
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers,
+      signal: timeoutController.signal,
+    });
+  } catch (e) {
+    if (isNetworkError(e, true)) {
+      throw new Error(NETWORK_ERROR_MESSAGE, { cause: e });
+    }
+    throw e;
+  } finally {
+    clearTimeout(timeoutId);
+    endRequestTracking(trackingId);
+  }
   if (!response.ok) {
     throw new Error(`Export failed with status ${response.status}`);
   }

@@ -28,6 +28,7 @@ import {
 } from "@/components/workspace";
 import {
   api,
+  warmUpBackend,
   DailyLimitError,
   NotInBetaError,
   type AuthUserResponse,
@@ -142,6 +143,11 @@ function AppPage() {
   const navigate = useNavigate({ from: Route.id });
   const loadedRef = useRef<number | null>(null);
   const restoredRef = useRef(false);
+
+  // Wake a sleeping backend early (at most once per session; see K3).
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
 
   useEffect(() => {
     setMeFailed(false);
