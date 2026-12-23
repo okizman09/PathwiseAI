@@ -36,10 +36,20 @@ keepalive_limiter = PersistentRateLimiter(requests_per_minute=30, daily_cap=100_
 
 
 def _keepalive_rate_limit(request: Request) -> None:
-    """IP-based rate limit for /health/keepalive (no authentication)."""
+    """IP-based rate limit for /health/keepalive (no authentication).
+
+    Fails open: if the limiter store is unavailable, the request proceeds
+    and the endpoint itself reports database state (200 or clean 503)
+    instead of leaking a 500 from this dependency.
+    """
     db = SessionLocal()
     try:
-        keepalive_limiter.check(db, f"keepalive:ip:{get_client_ip(request)}")
+        try:
+            keepalive_limiter.check(db, f"keepalive:ip:{get_client_ip(request)}")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     finally:
         db.close()
 

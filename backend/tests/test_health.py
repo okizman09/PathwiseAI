@@ -100,6 +100,19 @@ def test_keepalive_db_failure_returns_503_without_details(client):
     assert "boom" not in response.text
 
 
+def test_keepalive_limiter_failure_fails_open(client, monkeypatch):
+    """If the rate-limit store fails, the endpoint still answers (no 500)."""
+    import app.routers.health as health_module
+
+    def broken_check(db, key):
+        raise RuntimeError("limiter store unavailable")
+
+    monkeypatch.setattr(health_module.keepalive_limiter, "check", broken_check)
+    response = client.get("/health/keepalive")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "connected"}
+
+
 def test_keepalive_rate_limit(client):
     """More than 30 requests/minute from one IP returns 429."""
     statuses = [client.get("/health/keepalive").status_code for _ in range(35)]
