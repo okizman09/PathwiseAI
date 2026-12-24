@@ -289,3 +289,62 @@ On verified tools that represent best-in-class workflows for creators (e.g. Curs
 Rate limits use the client IP. After deploying, open `/go/1` from two different networks (for example Wi-Fi and mobile data)
 and look at the request logs: each network should log its own public IP. If both show the same address, or an address that
 belongs to a proxy, set `TRUSTED_PROXY_COUNT` to `2` (or `0`) and redeploy.
+
+---
+
+## Keeping the free tier awake
+
+Render's free web service spins down after about 15 idle minutes and takes roughly a minute to wake.
+Supabase pauses free projects after 7 days of low database activity. Scheduled pings are a free
+workaround — a stopgap, not a fix Render officially supports. If real users start depending on the
+app, upgrade to a paid Render instance ($7/month) and delete the pingers below.
+
+### What runs
+
+- `.github/workflows/keep-alive.yml`: a GitHub Actions cron that runs every 10 minutes (UTC) and
+  `curl`s `GET /health/keepalive` (90-second max time, 3 retries). It can also be run by hand from
+  the Actions tab (`workflow_dispatch`). GitHub emails you when a scheduled run fails.
+- `GET /health/keepalive` (also mounted at `/api/v1/health/keepalive`): runs one real, cheap read
+  (`SELECT id FROM tools LIMIT 1`) so Supabase sees regular table activity, and returns no row data.
+  Success is `{"status": "ok", "database": "connected"}`; an unreachable database returns 503 with
+  `{"status": "error", "database": "disconnected"}` and no error details. The existing `GET /health`
+  (`SELECT 1`) is unchanged — Render's health check uses it.
+- A second, independent pinger: a free monitor at UptimeRobot or a job at cron-job.org requesting
+  `https://<your-backend>/health/keepalive` every 10 minutes (5 minutes on UptimeRobot if offered).
+  This exists because GitHub can delay scheduled runs by more than the 15-minute sleep window.
+
+### One-time setup
+
+1. In the GitHub repo: **Settings → Secrets and variables → Actions → New repository secret**.
+   Name `BACKEND_URL`, value your Render URL from Step 5, with no trailing slash.
+2. Open the **Actions** tab, select **keep-alive**, and press **Run workflow** once. It should turn
+   green and the log should show `{"status":"ok","database":"connected"}`.
+3. Create the second pinger monitor above.
+4. In the Render dashboard, make sure only this one free web service exists in the workspace.
+
+### Caveats
+
+- **Free hours**: a single service kept awake all month uses nearly all of the 750 free instance
+  hours. If the hours run out, Render suspends free services for the rest of the month, so keep
+  exactly one free web service and check the dashboard monthly.
+- **If the backend still spins down**, the 10-minute cron is probably being delayed; add a second
+  UptimeRobot monitor at 5 minutes.
+- **If Supabase pauses anyway** (pause-warning email, or `/health` returning 503 `disconnected`):
+  restore/unpause the project in the Supabase dashboard — pinging the backend cannot unpause the
+  database. If pauses persist, upgrade the Supabase project.
+- The frontend softens any lapse (one warm-up ping per session, a "Waking up the server" banner,
+  GET retries within a ~90-second budget, 90-second request timeouts, and a screen-owned Retry for
+  interview/workflow submits) but it cannot prevent the service from sleeping.
+
+### Verify
+
+- The Actions run history stays green every 10 minutes for a day.
+- Pause both pingers for 20 minutes, then load the app on a phone and submit a goal: the banner
+  should appear and the request should then succeed.
+- No Supabase pause-warning email arrives over the next 10 days.
+- Render dashboard: free instance hours used this month stay under 750.
+
+### Upgrade path
+
+When the free-tier juggling stops being worth it, move the backend to a paid Render instance
+($7/month) and remove both pingers; upgrade the Supabase project if database pauses persist.

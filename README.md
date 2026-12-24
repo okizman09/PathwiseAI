@@ -88,7 +88,7 @@ docs/           # Deploy guide, catalog notes, PRD/spec copies
 - The model API is paid with no free tier, so `free_only` budgets exclude live runs. The UI says so when a plan has zero runnable steps.
 - Catalog pricing coverage is incomplete; unknown pricing is labeled, never guessed.
 - Interview turns and generation take roughly 10–60 s per model call.
-- First request after idle is slow (cold database connections); steady-state page loads are sub-second on warm connections.
+- On free-tier hosting the backend may sleep after idle periods. Keep-alive pings (GitHub Actions plus an external monitor) usually prevent it, and the app shows a "Waking up the server" banner with retries when it happens. See "Keeping the free tier awake" in `docs/DEPLOY.md`.
 
 ## Roadmap
 
