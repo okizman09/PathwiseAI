@@ -600,7 +600,9 @@ function combineSignals(
 
 function isNetworkError(error: unknown, timedOut: boolean): boolean {
   if (error instanceof TypeError) return true;
-  return timedOut && error instanceof DOMException && error.name === "AbortError";
+  return (
+    timedOut && error instanceof DOMException && error.name === "AbortError"
+  );
 }
 
 let warmUpStarted = false;
