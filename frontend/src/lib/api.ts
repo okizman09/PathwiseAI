@@ -355,6 +355,20 @@ export class NotInBetaError extends Error {
   }
 }
 
+/**
+ * A failure the user can safely retry by hand: a network error or a
+ * 502/503/504 response (e.g. the backend waking up). Screens catch this
+ * and register their own submit handler via notifyRetryableFailure so the
+ * Retry button re-runs the screen's handler with the same inputs instead
+ * of silently replaying the request outside the screen.
+ */
+export class RetryableRequestError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "RetryableRequestError";
+  }
+}
+
 export interface ToolListFilter {
   category?: string;
   domain?: string;
@@ -419,7 +433,8 @@ async function getAccessToken(): Promise<string | null> {
  * to wake. Requests therefore get a 90s timeout, GETs retry network errors
  * and 502/503/504 within a ~90s budget, and a shared "waking" flag lets the
  * UI show a friendly banner instead of an error. Mutations never auto-retry
- * (duplicate risk); instead a failed mutation surfaces a Retry prompt. */
+ * (duplicate risk); retryable failures throw RetryableRequestError so the
+ * screen can offer its own handler-backed Retry prompt. */
 
 export const REQUEST_TIMEOUT_MS = 90_000;
 const WAKE_THRESHOLD_MS = 4_000;
@@ -449,7 +464,7 @@ const pendingRequests = new Map<number, number>();
 let wakeTimer: ReturnType<typeof setTimeout> | null = null;
 let nextTrackingId = 0;
 let nextFailedRequestId = 0;
-let failedRequestRetry: (() => Promise<unknown>) | null = null;
+let failedRequestRetry: (() => void | Promise<void>) | null = null;
 
 function notifyServerStatus() {
   for (const listener of serverStatusListeners) listener();
@@ -506,7 +521,15 @@ function endRequestTracking(id: number) {
   scheduleWakeCheck();
 }
 
-function markFailedRequest(message: string, retry: () => Promise<unknown>) {
+/**
+ * Register a failed-request notice whose Retry button re-runs the given
+ * screen handler (which resets its own loading/error state). Screens call
+ * this from their catch block when a request throws RetryableRequestError.
+ */
+export function notifyRetryableFailure(
+  message: string,
+  retry: () => void | Promise<void>,
+) {
   failedRequestRetry = retry;
   setServerSnapshot({
     waking: serverSnapshot.waking,
@@ -523,11 +546,13 @@ export function clearFailedRequest(id: number) {
 export async function retryFailedRequest(id: number) {
   if (serverSnapshot.failedRequest?.id !== id || !failedRequestRetry) return;
   const retry = failedRequestRetry;
+  // Clear first: the screen handler resets its own state, and if it fails
+  // retryably again it registers a fresh notice from its catch block.
+  clearFailedRequest(id);
   try {
     await retry();
-    clearFailedRequest(id);
   } catch {
-    // The replay already marked a fresh failed-request notice.
+    // Screen handlers surface their own errors; never leak a rejection here.
   }
 }
 
@@ -733,12 +758,7 @@ async function executeApiRequest<T>(
           if (options.signal?.aborted) throw e;
           continue;
         }
-        if (!isGet) {
-          markFailedRequest(NETWORK_ERROR_MESSAGE, () =>
-            executeApiRequest(endpoint, options),
-          );
-        }
-        throw new Error(NETWORK_ERROR_MESSAGE, { cause: e });
+        throw new RetryableRequestError(NETWORK_ERROR_MESSAGE, { cause: e });
       }
       clearTimeout(timeoutId);
 
@@ -749,6 +769,9 @@ async function executeApiRequest<T>(
           await sleep(delay);
           continue;
         }
+        // Retries exhausted (or a mutation): let the screen offer its own
+        // handler-backed retry instead of a generic status error.
+        throw new RetryableRequestError(NETWORK_ERROR_MESSAGE);
       }
 
       return await parseApiResponse<T>(response);
@@ -792,7 +815,7 @@ async function downloadCsv(
     });
   } catch (e) {
     if (isNetworkError(e, true)) {
-      throw new Error(NETWORK_ERROR_MESSAGE, { cause: e });
+      throw new RetryableRequestError(NETWORK_ERROR_MESSAGE, { cause: e });
     }
     throw e;
   } finally {

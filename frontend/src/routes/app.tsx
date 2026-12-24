@@ -29,6 +29,8 @@ import {
 import {
   api,
   warmUpBackend,
+  notifyRetryableFailure,
+  RetryableRequestError,
   DailyLimitError,
   NotInBetaError,
   type AuthUserResponse,
@@ -284,6 +286,10 @@ function AppPage() {
         setError(
           "Pathwise is currently in private beta for invited creators. Your account does not have access yet. Please check back soon or request an invite.",
         );
+      } else if (e instanceof RetryableRequestError) {
+        // Keep the typed goal/answers untouched; Retry re-runs this very
+        // handler with the same inputs (no silent replay, no auto-retry).
+        notifyRetryableFailure(e.message, () => turn(nextAnswers));
       } else {
         setError(errMsg(e));
       }
@@ -315,6 +321,9 @@ function AppPage() {
         setError(
           "Pathwise is currently in private beta for invited creators. Your account does not have access yet. Please check back soon or request an invite.",
         );
+      } else if (e instanceof RetryableRequestError) {
+        // Re-run this screen's own handler (same brief) via the Retry prompt.
+        notifyRetryableFailure(e.message, () => buildWorkflow());
       } else {
         setError(errMsg(e));
       }

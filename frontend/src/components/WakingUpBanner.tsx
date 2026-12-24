@@ -21,9 +21,10 @@ function useServerStatus() {
 /**
  * Non-blocking notices driven by the API client's cold-start state (K3):
  * a "waking up" banner while a request has been waiting over 4s, and a
- * retry prompt when a mutation fails with a network error. Rendered fixed
- * below the 72px sticky header so it never covers the header, any sticky
- * action bar, or page content interactions.
+ * retry prompt when a screen registers a retryable failure — its Retry
+ * button re-runs that screen's own submit handler with the same inputs.
+ * Rendered fixed below the 72px sticky header so it never covers the
+ * header, any sticky action bar, or page content interactions.
  */
 export function WakingUpBanner() {
   const { waking, failedRequest } = useServerStatus();
