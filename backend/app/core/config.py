@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     # ── LLM ──────────────────────────────────────────────────────────────
     MODEL_API_KEY: str = ""
     META_BASE_URL: str = "https://api.meta.ai/v1"
-    META_MODEL: str = "muse-spark-1.3"
+    META_MODEL: str = "muse-ember-1.1"
     LLM_TIMEOUT_SECONDS: int = 90
 
     # ── Database ─────────────────────────────────────────────────────────

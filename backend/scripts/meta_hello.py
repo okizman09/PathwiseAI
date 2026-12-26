@@ -7,7 +7,7 @@ Usage (you run this yourself, from backend/):
     MODEL_API_KEY=... python scripts/meta_hello.py
 
 Optional overrides: META_BASE_URL (default https://api.meta.ai/v1),
-META_MODEL (default muse-spark-1.3).
+META_MODEL (default muse-ember-1.1).
 
 On failure this prints only the error type and status code, never the key
 or full responses.
@@ -18,7 +18,7 @@ import sys
 
 from pydantic import BaseModel, ConfigDict
 
-TARGET_MODEL = os.environ.get("META_MODEL", "muse-spark-1.3")
+TARGET_MODEL = os.environ.get("META_MODEL", "muse-ember-1.1")
 BASE_URL = os.environ.get("META_BASE_URL", "https://api.meta.ai/v1")
 
 

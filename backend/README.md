@@ -8,7 +8,7 @@ FastAPI backend for Pathwise AI — an intelligent coach that learns a user's cr
 
 - **Framework**: FastAPI (Python 3.11+)
 - **Database**: PostgreSQL (Production Supabase) / SQLite (Local / Tests), managed via SQLAlchemy 2 + Alembic
-- **LLM Engine**: Meta Muse (`muse-spark-1.3` via the Meta Model API and OpenAI SDK)
+- **LLM Engine**: Meta Muse (`muse-ember-1.1` via the Meta Model API and OpenAI SDK)
 - **Authentication**: Supabase JWT (ES256 / RS256 JWKS or HS256 secret) with server-enforced verified email checks
 - **Rate Limiting**: Database-backed persistent rate limiter surviving restarts
 - **Security**: Cryptographically signed link-tracking tokens (`/go/{id}`), hardened SSRF fetcher with streaming size caps
@@ -41,7 +41,7 @@ Set at minimum:
 ```env
 ENVIRONMENT=development
 MODEL_API_KEY=your_model_api_key_here
-META_MODEL=muse-spark-1.3
+META_MODEL=muse-ember-1.1
 DATABASE_URL=sqlite:///./pathwise.db
 SUPABASE_URL=https://<your-project-ref>.supabase.co
 APP_SIGNING_SECRET=your-random-32-char-secret-for-signing

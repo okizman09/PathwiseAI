@@ -47,7 +47,7 @@ Backend (`backend/.env`, see `backend/.env.example`). Never commit real values.
 |---|---|
 | `MODEL_API_KEY` | Model API key (server-only; never in frontend code) |
 | `META_BASE_URL` | `https://api.meta.ai/v1` |
-| `META_MODEL` | `muse-spark-1.3` |
+| `META_MODEL` | `muse-ember-1.1` |
 | `LLM_TIMEOUT_SECONDS` | Per-call model timeout (`90`) |
 | `DATABASE_URL` | SQLite locally; Supabase Postgres URI in production |
 | `CORS_ORIGINS` | Allowed frontend origins |

@@ -10,7 +10,7 @@ This guide provides step-by-step instructions to deploy Pathwise AI from a clean
 - **Backend API**: [Render](https://render.com/) Web Service (FastAPI, Python 3.11+, Uvicorn).
 - **Database**: [Supabase Postgres](https://supabase.com/) with Alembic migrations.
 - **Authentication**: [Supabase Auth](https://supabase.com/docs/guides/auth) (Google OAuth 2.0 & Email/Password with verification).
-- **LLM**: [Meta Model API](https://dev.meta.ai/) (`muse-spark-1.3`) via an OpenAI-compatible client.
+- **LLM**: [Meta Model API](https://dev.meta.ai/) (`muse-ember-1.1`) via an OpenAI-compatible client.
 
 ---
 
@@ -117,7 +117,7 @@ The repository includes a ready-to-use `render.yaml` Blueprint definition at the
 | `ENVIRONMENT` | `production` |
 | `DATABASE_URL` | Supabase Postgres URI (`postgresql://...`) |
 | `MODEL_API_KEY` | Your Meta Model API key (server-only) |
-| `META_MODEL` | `muse-spark-1.3` |
+| `META_MODEL` | `muse-ember-1.1` |
 | `META_BASE_URL` | `https://api.meta.ai/v1` |
 | `RUN_STEPS_PER_DAY` | `10` |
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
